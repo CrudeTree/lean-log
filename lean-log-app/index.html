@@ -64,6 +64,7 @@ td button{min-height:32px;padding:2px 8px;font-size:13px}
   <p>Point the camera down the length of the locomotive, then tap any green line on it to read its lean. You don't need to hold the phone perfectly straight.</p>
   <button class="pri" id="go" style="width:100%;font-size:20px;min-height:56px">Start camera</button>
   <p id="startErr" style="color:#ffb199;margin-top:14px"></p>
+  <p id="ver" style="font-size:13px;opacity:.6;margin-top:10px"></p>
 </div></div>
 
 <div id="top"><h1>Lean Log</h1><span class="pill warn" id="tilt" hidden></span><button id="freeze" class="pill" style="min-height:38px">Freeze</button></div>
@@ -101,10 +102,14 @@ td button{min-height:32px;padding:2px 8px;font-size:13px}
     <label for="gpd">Rule of thumb: gallons per degree of lean</label>
     <input id="gpd" type="number" inputmode="decimal" placeholder="e.g. 100">
     <p class="hintx">Only used until the app has learned from your saved readings.</p>
+    <p class="hintx" id="lensTxt"></p>
+    <div class="tools"><button id="lensBtn">Everything here is upright: measure the lens</button></div>
+    <div class="tools"><button id="lensReset">Clear lens measurement</button></div>
     <p class="hintx" id="zeroTxt"></p>
     <div class="tools"><button id="zero">Selected line is plumb: zero the sensor</button></div>
     <div class="tools"><button id="zeroReset">Clear sensor zero</button></div>
     <p class="hintx">To install: open your browser menu and choose "Add to Home screen".</p>
+    <p class="hintx" id="diag"></p>
   </details>
 </div>
 <div id="msg"></div>
@@ -116,10 +121,15 @@ const LS={get(k,d){try{const v=localStorage.getItem('llv_'+k);return v==null?d:J
 const toast=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',2600)};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DEG=180/Math.PI;
+const VER=9;   // shown on the start screen and in Settings; raise it with every published change
+$('ver').textContent='Version '+VER;
 
 // lastTrain: which side of the picture the locomotive was on last time ('L' or 'R'); only used when the picture gives no clue.
 let lastTrain=LS.get('train',LS.get('side','L')==='L'?'R':'L'),zeroOff=+LS.get('zero',0)||0,rows=LS.get('rows',[]),shipped=null;
 if(!Array.isArray(rows))rows=[];if(lastTrain!=='L')lastTrain='R';
+// Lens calibration (Settings): lensK = lens strength as a fraction of the picture's long side (0 = not measured, a typical phone is 0.75),
+// pz = how far off the tilt sensor reads front-to-back in degrees, pzOk = whether pz has been measured, lensS = the pictures it came from.
+let lensK=+LS.get('lens',0)||0,pz=+LS.get('pz',0)||0,pzOk=!!LS.get('pzOk',false),lensS=LS.get('lensS',[]);if(!Array.isArray(lensS))lensS=[];
 $('plan').value=LS.get('plan','');$('gpd').value=LS.get('gpd','');
 
 /* ---------- tilt sensor: which way is straight up ---------- */
@@ -171,13 +181,16 @@ function frame(){
 // where it was; once a line is tapped it shows how sure that reading is.
 // How much the phone is moving right now: 0 = still, 1 or more = too much for a picture to count toward a reading.
 // The gyroscope catches turning and panning; the gap between the quick and slow gravity averages catches jolts and walking.
-function shakeNow(){if(!G.ok)return 0;const a=G.f,b=G.s,na=Math.hypot(a[0],a[1],a[2]),nb=Math.hypot(b[0],b[1],b[2]);
-  const ang=Math.acos(Math.min(1,(a[0]*b[0]+a[1]*b[1]+a[2]*b[2])/(na*nb||1)))*DEG;return Math.max(G.rot/8,ang/1.5)}
+// A hand holding a phone still turns it a few degrees a second and jolts it by a few tenths of a degree; the limits
+// (15 degrees a second, 3 degrees) sit well above that, where the phone is clearly being swung, panned or walked with.
+function joltNow(){const a=G.f,b=G.s,na=Math.hypot(a[0],a[1],a[2]),nb=Math.hypot(b[0],b[1],b[2]);return G.ok?Math.acos(Math.min(1,(a[0]*b[0]+a[1]*b[1]+a[2]*b[2])/(na*nb||1)))*DEG:0}
+function shakeNow(){return G.ok?Math.max(G.rot/15,joltNow()/3):0}
 function steadyNow(now){const s=shakeNow();if(s>1)return 0;let old=null;
-  for(let i=hist.length-1;i>=0;i--){const h=hist[i];if(now-h.t>2000||h.sh>1||(old===null&&now-h.t>600))break;old=h.t}
-  return old===null?0:Math.min(1,(now-old)/1800)*(1-Math.max(0,Math.min(1,(s-.4)/.6)))}   // sinks as movement builds, before it empties
+  for(let i=hist.length-1;i>=0;i--){const h=hist[i];if(now-h.t>2000||h.sh>1||(old===null&&now-h.t>800))break;old=h.t}
+  return old===null?0:Math.min(1,(now-old)/1800)*(1-Math.max(0,Math.min(1,(s-.6)/.4)))}   // sinks as movement builds, before it empties
 function accBar(){
-  const q=!fz?steadyNow(performance.now()):fz.sel<0?fz.q:Math.min(1,Math.max(.05,(.45-measure(fz.lines[fz.sel]).pm)/.35)),w=Math.round(q*100);
+  // never narrower than a sliver, so an empty bar can still be seen
+  const q=Math.max(.03,!fz?steadyNow(performance.now()):fz.sel<0?fz.q:Math.min(1,Math.max(.05,(.45-measure(fz.lines[fz.sel]).pm)/.35))),w=Math.round(q*100);
   if(w!==accBar.w){accBar.w=w;const f=$('accFill');f.style.width=w+'%';f.style.backgroundColor=`hsl(${Math.round(120*q)},85%,46%)`;$('acc').setAttribute('aria-valuenow',w)}}
 // The phone's own tilt is measured and taken out of every reading, so this pill stays hidden
 // unless the phone is turned or tipped so far that a reading cannot be trusted at all.
@@ -233,14 +246,14 @@ function grab(src,x0,y0,w,h,maxSide){   // a small copy of the picture for the e
 // The live edge search runs on a background thread, so the camera picture never stutters and the green lines
 // update as fast as the phone can manage. If the thread cannot start, it falls back to searching here, more slowly.
 let det=null,busy=false,busyAt=0,pend=null;
-const focalPx=()=>.75*Math.max(video.videoWidth,video.videoHeight);   // lens strength of a typical phone camera; the true figure differs a little by phone
+const focalPx=()=>(lensK||.75)*Math.max(video.videoWidth,video.videoHeight);   // the measured lens if there is one, else a typical phone camera
 // Tipping the phone up or down makes upright lines fan out from the middle of the picture. This is how far a line
 // xfrac of the way across (0 = left edge, 1 = right edge) is turned by that, in degrees. Zero at the centre.
 const corrAt=(xfrac,pitch,w,f)=>Math.atan((xfrac-.5)*w/f*Math.tan(pitch/DEG))*DEG;
 // A short memory of what each recent live picture measured, so a reading can be averaged over about a second.
 // lr = a line's lean against true vertical (+ = top leans right), using the tilt sensor as it was when that picture was taken.
 const hist=[];
-function remember(lines,W,m){const roll=m.ok?rollOf(m.g):0,pitch=m.ok?pitchOf(m.g):0;
+function remember(lines,W,m){const roll=m.ok?rollOf(m.g):0,pitch=m.ok?pitchOf(m.g)+pz:0;
   hist.push({t:m.t,sh:m.sh,rz:m.rz,lines:lines.map(l=>({xm:(l.x1+l.x2)/2/W,lr:l.ang+corrAt(l.xc/W,pitch,m.w,m.f)+roll}))});if(hist.length>30)hist.shift()}
 try{
   det=new Worker(URL.createObjectURL(new Blob([`const DEG=${DEG};${dSeg};${crosses};${detect};${orangeSide};onmessage=e=>{const m=e.data,px=new Uint8ClampedArray(m.buf);let lines=[],orange=null;try{orange=orangeSide(px,m.W,m.H);lines=detect(px,m.W,m.H,m.thr)}catch(x){}postMessage({lines,orange,W:m.W})}`],{type:'text/javascript'})));
@@ -266,7 +279,7 @@ function freeze(){
   const w=Math.round(crop.w),h=Math.round(crop.h),c=document.createElement('canvas');c.width=w;c.height=h;
   c.getContext('2d').drawImage(video,crop.x,crop.y,crop.w,crop.h,0,0,w,h);
   const g=G.s.slice();
-  fz={img:c,w,h,t:performance.now(),q:steadyNow(performance.now()),sel:-1,lines:[],sensor:G.ok,moving:shakeNow()>1,roll:G.ok?rollOf(g):0,pitch:G.ok?pitchOf(g):0,rollF:G.ok?rollOf(G.f):0,rz:G.rz,focal:focalPx()};
+  fz={img:c,w,h,t:performance.now(),q:steadyNow(performance.now()),sel:-1,lines:[],sensor:G.ok,moving:shakeNow()>1,roll:G.ok?rollOf(g):0,pitchRaw:G.ok?pitchOf(g):0,pitch:G.ok?pitchOf(g)+pz:0,rollF:G.ok?rollOf(G.f):0,rz:G.rz,focal:focalPx()};
   try{const r=grab(c,0,0,w,h,800),k=1/r.S;fz.orange=orangeSide(r.px,r.W,r.H);
     fz.lines=detect(r.px,r.W,r.H,50).map(l=>({...l,x1:l.x1*k,y1:l.y1*k,x2:l.x2*k,y2:l.y2*k,len:l.len*k,xc:l.xc*k}))}catch(e){}
   $('freeze').textContent='Live';
@@ -323,7 +336,8 @@ function measure(l){
     const k=szl/(szz+n*.25);r=ml-k*mz;   // the n*.25 keeps the fit from chasing noise when the phone is barely moving
     let ss=0;for(const q of p)ss+=(q.lr-r-k*q.rz)**2;se=Math.sqrt(ss/Math.max(1,n-2))/Math.sqrt(n/3)}   // n/3: neighbouring pictures share their errors
   // What the lens guess and the tilt sensor cannot be trusted for: nothing at the centre of the picture, more toward the sides.
-  const side=Math.hypot(.15*corr,Math.abs(xfr-.5)*fz.w/fz.focal);
+  //   an unmeasured lens could be 15% out and the tilt sensor a degree out front-to-back; measuring them (Settings) shrinks both
+  const side=Math.hypot((lensK?.04:.15)*corr,Math.abs(xfr-.5)*fz.w/fz.focal*(pzOk?.3:1));
   return l.m={r,n,own,side,pm:Math.max(.05,Math.hypot(se,side))};
 }
 function leanRight(l){return measure(l).r+zeroOff}
@@ -380,6 +394,35 @@ $('gpd').oninput=()=>{LS.set('gpd',$('gpd').value);showLean()};
 $('zero').onclick=()=>{if(!fz||fz.sel<0){toast('First tap a line on something plumb, like a signal mast or pole');return}
   const l=fz.lines[fz.sel];zeroOff=0;zeroOff=-leanRight(l);LS.set('zero',zeroOff);zeroTxt();showLean();toast('Sensor zeroed')};
 $('zeroReset').onclick=()=>{zeroOff=0;LS.set('zero',0);zeroTxt();showLean()};
+/* ---------- measure the lens from a picture of upright edges ---------- */
+// Tipping the phone makes upright edges fan out, and how fast they fan across the picture depends only on how far
+// the phone is tipped and on the lens. The tilt sensor gives the tip, so the fan gives the lens. One picture measures
+// the lens; a second tipped the other way also shows how far off the tilt sensor reads front-to-back.
+// Each stored picture: T = tan(tip), S = 1+T*T, s = the fan, in radians of line angle per long-side-of-picture across.
+const median=a=>{a=a.slice().sort((x,y)=>x-y);const n=a.length;return n%2?a[(n-1)/2]:(a[n/2-1]+a[n/2])/2};
+function lensFit(S){   // s = g*T + h*S, where 1/g = lens strength and h/g = the tilt sensor's front-to-back error
+  if(S.some(q=>q.T>.1)&&S.some(q=>q.T<-.1)){let a=0,b=0,c=0,d=0,e=0;for(const q of S){a+=q.T*q.T;b+=q.T*q.S;c+=q.S*q.S;d+=q.T*q.s;e+=q.S*q.s}
+    const D=a*c-b*b,g=(d*c-b*e)/D,h=(a*e-b*d)/D,p=h/g*DEG;if(Math.abs(D)>1e-9&&g>0&&Math.abs(p)<5)return{g,pz:p,two:true}}
+  let a=0,d=0;for(const q of S){a+=q.T*q.T;d+=q.T*q.s}return{g:d/a,pz:0,two:false}}
+$('lensBtn').onclick=()=>{
+  if(!fz){toast('Tap the picture to freeze it first');return}
+  if(!fz.sensor){toast('This needs the tilt sensor');return}
+  if(Math.abs(fz.pitchRaw)<6){toast('Tip the phone back or forward more, about 10 to 20 degrees, and try again');return}
+  if(Math.abs(fz.roll)>8){toast('Hold the phone upright, not turned to one side, and try again');return}
+  const P=fz.lines.map(l=>({u:l.xc/fz.w-.5,y:l.ang})),us=P.map(q=>q.u);
+  if(P.length<3||Math.max(...us)-Math.min(...us)<.4){toast('Needs at least 3 upright edges spread across the picture');return}
+  const sl=[];for(let i=0;i<P.length;i++)for(let j=i+1;j<P.length;j++){const du=P[j].u-P[i].u;if(Math.abs(du)>.1)sl.push((P[j].y-P[i].y)/du)}
+  const B=median(sl),res=P.map(q=>q.y-B*q.u),A=median(res);   // the middle one of every pair's fan, so one odd edge cannot spoil it
+  if(median(res.map(r=>Math.abs(r-A)))>.25){toast('The edges in this picture do not agree. Keep only upright edges in view and try again');return}
+  const md=Math.max(video.videoWidth,video.videoHeight),T=Math.tan(fz.pitchRaw/DEG),S2=lensS.concat([{T,S:1+T*T,s:-B/DEG/(fz.w/md)}]).slice(-8),f=lensFit(S2),k=1/f.g;
+  if(!(k>.45&&k<1.3)){toast('That measurement does not look right. Check that the edges in view are upright and try again');return}
+  lensS=S2;lensK=k;pz=f.pz;pzOk=f.two;LS.set('lensS',lensS);LS.set('lens',lensK);LS.set('pz',pz);LS.set('pzOk',pzOk);
+  fz.focal=focalPx();fz.pitch=fz.pitchRaw+pz;for(const l of fz.lines)delete l.m;hist.length=0;   // re-read this picture with the new lens
+  lensTxt();showLean();toast('Lens measured')};
+$('lensReset').onclick=()=>{lensS=[];lensK=0;pz=0;pzOk=false;LS.set('lensS',[]);LS.set('lens',0);LS.set('pz',0);LS.set('pzOk',false);
+  if(fz){fz.focal=focalPx();fz.pitch=fz.pitchRaw;for(const l of fz.lines)delete l.m}hist.length=0;lensTxt();showLean()};
+function lensTxt(){$('lensTxt').textContent=lensK?`Lens measured from ${lensS.length} picture${lensS.length>1?'s':''} (${lensK.toFixed(2)}; a typical phone is 0.75).${pzOk?'':' For the best result, do it once more with the phone tipped the other way (forward instead of back).'}`:
+  'Lens not measured yet, so a typical phone lens is assumed. To measure it, do this once: face a wall or building with upright edges spread across the picture (door frames, corners, window edges), tip the phone back 10 to 20 degrees so the edges fan out, tap the picture to freeze it, then press the button below.'}
 function zeroTxt(){$('zeroTxt').textContent=zeroOff?`Sensor zero: ${zeroOff.toFixed(2)}°.`:'Sensor not zeroed yet. Do this once: tap a line on a signal mast or light pole near the middle of the screen, then press the button below.'}
 
 /* ---------- saved readings ---------- */
@@ -408,7 +451,10 @@ $('resBtn').onclick=()=>{const b=$('box');if(b.hidden||!b.value.trim().startsWit
     d.forEach(r=>{if(r&&r.id&&!ids.has(String(r.id))&&isFinite(r.lean)&&isFinite(r.mine)&&isFinite(r.other))rows.push({id:String(r.id),t:+r.t||Date.now(),lean:+r.lean,mine:+r.mine,other:+r.other,unit:String(r.unit||'').slice(0,20),train:r.train==='L'||r.train==='R'?r.train:undefined,pitch:isFinite(r.pitch)?+r.pitch:undefined,pm:isFinite(r.pm)?+r.pm:undefined,n:isFinite(r.n)?+r.n:undefined})});
     LS.set('rows',rows);b.hidden=true;b.value='';renderRows();toast('Restored')}catch(e){toast('That backup could not be read')}};
 
-zeroTxt();renderRows();hint();
+zeroTxt();lensTxt();renderRows();hint();
+// Live figures at the bottom of Settings, for working out why the bar or the readings misbehave on a particular phone.
+setInterval(()=>{if(!$('setD').open)return;const now=performance.now(),fps=hist.filter(h=>now-h.t<2000).length/2;
+  $('diag').textContent=`Version ${VER}. Movement ${shakeNow().toFixed(2)} (the bar fills below 1.00): turning ${G.rot.toFixed(1)}° a second, jolt ${joltNow().toFixed(2)}°. ${fps.toFixed(0)} pictures a second. Tilt sensor ${G.ok?'on':'off'}.`},500);
 // Calibration shipped with the app: replace calibration.json with the text from "Copy calibration".
 fetch('calibration.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&typeof j.a==='number'&&isFinite(j.a)){shipped={a:j.a,b:+j.b||0,n:j.n,rmse:+j.rmse||0};showLean()}}).catch(()=>{});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
