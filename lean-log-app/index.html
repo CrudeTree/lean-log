@@ -213,8 +213,8 @@ function grab(src,x0,y0,w,h,maxSide){   // a small copy of the picture for the e
 // update as fast as the phone can manage. If the thread cannot start, it falls back to searching here, more slowly.
 let det=null,busy=false,busyAt=0;
 try{
-  det=new Worker(URL.createObjectURL(new Blob([`const DEG=${DEG};${dSeg};${crosses};${detect};onmessage=e=>{const m=e.data;let lines=[];try{lines=detect(new Uint8ClampedArray(m.buf),m.W,m.H,m.thr)}catch(x){}postMessage({lines,W:m.W})}`],{type:'text/javascript'})));
-  det.onmessage=e=>{busy=false;if(!fz)live={lines:e.data.lines,w:e.data.W}};
+  det=new Worker(URL.createObjectURL(new Blob([`const DEG=${DEG};${dSeg};${crosses};${detect};${orangeSide};onmessage=e=>{const m=e.data,px=new Uint8ClampedArray(m.buf);let lines=[],orange=null;try{orange=orangeSide(px,m.W,m.H);lines=detect(px,m.W,m.H,m.thr)}catch(x){}postMessage({lines,orange,W:m.W})}`],{type:'text/javascript'})));
+  det.onmessage=e=>{busy=false;if(!fz){live={lines:e.data.lines,w:e.data.W};seeOrange(e.data.orange)}};
   det.onerror=()=>{det=null;busy=false};
 }catch(e){det=null}
 function detectLoop(){
@@ -222,9 +222,13 @@ function detectLoop(){
   if(!fz&&!busy&&crop&&video.readyState>=2&&!document.hidden){try{
     const g=grab(video,crop.x,crop.y,crop.w,crop.h,480);
     if(det){busy=true;busyAt=now;det.postMessage({buf:g.px.buffer,W:g.W,H:g.H,thr:60},[g.px.buffer])}
-    else live={lines:detect(g.px,g.W,g.H,60),w:g.W}}catch(e){busy=false}}
+    else{live={lines:detect(g.px,g.W,g.H,60),w:g.W};seeOrange(orangeSide(g.px,g.W,g.H))}}catch(e){busy=false}}
   setTimeout(detectLoop,det?60:250);
 }
+// While live, say which side the train is on as soon as its orange is seen. The answer has to hold for three
+// pictures in a row before the message changes, so it does not flicker. Lines are found with or without orange.
+let oShown=null,oCand=null,oN=0;
+function seeOrange(o){o=o||null;if(o===oCand)oN++;else{oCand=o;oN=1}if(oN>=3&&o!==oShown){oShown=o;hint()}}
 
 /* ---------- freeze + tap a line ---------- */
 function freeze(){
@@ -262,7 +266,7 @@ cv.addEventListener('pointerdown',e=>{
   if(bi>=0)fz.sel=bi;
   showLean();hint();
 });
-function hint(){$('hintTxt').textContent=!fz?'Tap a green line on the locomotive':!fz.lines.length?'No straight edges found. Tap Live and try again.':fz.sel>=0?'Tap another line, or Live to go again':'Frozen. Tap a green line on the locomotive.'}
+function hint(){$('hintTxt').textContent=!fz?(oShown?`Train on the ${oShown==='R'?'right':'left'} · tap a green line`:'Tap a green line on the locomotive'):!fz.lines.length?'No straight edges found. Tap Live and try again.':fz.sel>=0?'Tap another line, or Live to go again':'Frozen. Tap a green line on the locomotive.'}
 
 /* ---------- lean ---------- */
 // A line's lean against true vertical, in degrees, + = top leans to the right of the screen.
