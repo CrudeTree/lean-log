@@ -41,8 +41,8 @@ button{font:600 16px Barlow,sans-serif;min-height:46px;padding:8px 14px;border-r
 button:focus-visible,input:focus-visible{outline:3px solid var(--yl);outline-offset:2px}
 .pri{background:var(--or);border-color:var(--or);color:#fff}
 .tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.tools button{flex:1}
-.seg{display:flex}.seg button{flex:1;border-radius:0}.seg button:first-child{border-radius:10px 0 0 10px}.seg button:last-child{border-radius:0 10px 10px 0}
-.seg button[aria-pressed=true]{background:var(--ink);color:#111}
+.sidebtn{min-height:36px;padding:4px 14px;margin-top:8px;border-radius:99px;font-size:14px;border-color:var(--line);color:var(--mute)}
+.sidebtn b{color:var(--ink)}
 details{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}
 summary{font:700 20px "Barlow Condensed",sans-serif;cursor:pointer;min-height:36px}
 .hintx{color:var(--mute);font-size:14px;margin:6px 0}
@@ -59,46 +59,47 @@ td button{min-height:32px;padding:2px 8px;font-size:13px}
 <body>
 <div id="start"><div>
   <h2>Lean Log</h2>
-  <p>Look down the length of the locomotive and hold the phone straight up. Tap any green line on the locomotive to read its lean.</p>
+  <p>Point the camera down the length of the locomotive, then tap any green line on it to read its lean. You don't need to hold the phone perfectly straight.</p>
   <button class="pri" id="go" style="width:100%;font-size:20px;min-height:56px">Start camera</button>
   <p id="startErr" style="color:#ffb199;margin-top:14px"></p>
 </div></div>
 
-<div id="top"><h1>Lean Log</h1><span class="pill" id="tilt">Tilt</span><button id="freeze" class="pill" style="min-height:38px">Freeze</button></div>
+<div id="top"><h1>Lean Log</h1><span class="pill warn" id="tilt" hidden></span><button id="freeze" class="pill" style="min-height:38px">Freeze</button></div>
 <div id="stage"><canvas id="view"></canvas></div>
 <div id="hint"><span id="hintTxt">Tap a green line on the locomotive</span></div>
 
 <div id="sheet">
   <div class="lean" id="leanBig">—</div>
-  <label for="plan">Fuel plan (gal)</label>
-  <input id="plan" type="number" inputmode="numeric" placeholder="e.g. 4400">
+  <button id="sideBtn" class="sidebtn" hidden></button>
+  <div class="row">
+    <div><label for="mine">Near side (gal)</label><input id="mine" type="number" inputmode="numeric"></div>
+    <div><label for="other">Far side (gal)</label><input id="other" type="number" inputmode="numeric"></div>
+  </div>
+  <div class="tools"><button class="pri" id="save">Save reading</button></div>
   <div id="out"></div>
 
-  <details id="devD" hidden><summary>Developer: log this train</summary>
-    <p class="hintx">Tap a line on the locomotive, read both sight glasses with no fuel moving, then save. The app learns gallons per degree from these readings.</p>
-    <div class="row">
-      <div><label for="mine">Your side (gal)</label><input id="mine" type="number" inputmode="numeric"></div>
-      <div><label for="other">Other side (gal)</label><input id="other" type="number" inputmode="numeric"></div>
-    </div>
-    <label for="unit">Unit #</label><input id="unit" type="text" inputmode="numeric">
-    <div class="tools"><button class="pri" id="save">Save reading</button></div>
+  <details id="logD"><summary id="logSum">Saved readings</summary>
     <p class="hintx" id="fitTxt"></p>
-    <div class="scroll"><table><thead><tr><th>When</th><th>Unit</th><th>Lean°</th><th>Yours</th><th>Other</th><th>Gap</th><th></th></tr></thead><tbody id="tb"></tbody></table></div>
+    <div class="scroll"><table><thead><tr><th>When</th><th>Lean°</th><th>Near</th><th>Far</th><th>Gap</th><th></th></tr></thead><tbody id="tb"></tbody></table></div>
     <div class="tools"><button id="csvBtn">Copy CSV</button><button id="calBtn">Copy calibration</button></div>
     <div class="tools"><button id="bakBtn">Copy backup</button><button id="resBtn">Restore backup</button></div>
     <textarea id="box" hidden></textarea>
     <p class="hintx">Readings are stored on this phone only. Copy a backup now and then.</p>
   </details>
 
+  <details id="planD"><summary>Fill target</summary>
+    <label for="plan">Fuel plan (gal)</label>
+    <input id="plan" type="number" inputmode="numeric" placeholder="e.g. 4400">
+    <div id="planOut"></div>
+  </details>
+
   <details id="setD"><summary>Settings</summary>
-    <label>In the camera view, your truck is on the:</label>
-    <div class="seg" id="sideSeg"><button type="button" data-v="L">Left of the locomotive</button><button type="button" data-v="R">Right of the locomotive</button></div>
     <label for="gpd">Rule of thumb: gallons per degree of lean</label>
     <input id="gpd" type="number" inputmode="decimal" placeholder="e.g. 100">
-    <p class="hintx">Only used until the app has its own calibration.</p>
+    <p class="hintx">Only used until the app has learned from your saved readings.</p>
     <p class="hintx" id="zeroTxt"></p>
     <div class="tools"><button id="zero">Selected line is plumb: zero the sensor</button></div>
-    <div class="tools"><button id="zeroReset">Clear sensor zero</button><button id="devBtn">Developer mode</button></div>
+    <div class="tools"><button id="zeroReset">Clear sensor zero</button></div>
     <p class="hintx">To install: open your browser menu and choose "Add to Home screen".</p>
   </details>
 </div>
@@ -112,8 +113,9 @@ const toast=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTi
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DEG=180/Math.PI;
 
-let side=LS.get('side','L'),zeroOff=+LS.get('zero',0)||0,rows=LS.get('rows',[]),dev=!!LS.get('dev',false)||location.hash==='#dev',shipped=null;
-if(!Array.isArray(rows))rows=[];
+// lastTrain: which side of the picture the locomotive was on last time ('L' or 'R'); only used when the picture gives no clue.
+let lastTrain=LS.get('train',LS.get('side','L')==='L'?'R':'L'),zeroOff=+LS.get('zero',0)||0,rows=LS.get('rows',[]),shipped=null;
+if(!Array.isArray(rows))rows=[];if(lastTrain!=='L')lastTrain='R';
 $('plan').value=LS.get('plan','');$('gpd').value=LS.get('gpd','');
 
 /* ---------- tilt sensor: which way is straight up ---------- */
@@ -129,7 +131,7 @@ const pitchOf=g=>{const s=g[1]>=0?1:-1;return Math.atan2(-s*g[2],Math.hypot(g[0]
 const video=document.createElement('video');video.playsInline=true;video.muted=true;video.setAttribute('playsinline','');
 const cv=$('view'),cx=cv.getContext('2d');
 const sm=document.createElement('canvas'),sx=sm.getContext('2d',{willReadFrequently:true});
-let crop=null,live={lines:[],w:0},fz=null;
+let crop=null,live={lines:[],w:0},fz=null,startedAt=0;
 
 $('go').onclick=async()=>{
   const err=$('startErr');err.textContent='';
@@ -141,7 +143,7 @@ $('go').onclick=async()=>{
     window.addEventListener('devicemotion',onMotion);
     const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
     video.srcObject=st;await video.play();
-    $('start').style.display='none';
+    $('start').style.display='none';startedAt=performance.now();
     try{if(navigator.wakeLock)navigator.wakeLock.request('screen').catch(()=>{})}catch(x){}
     requestAnimationFrame(frame);detectLoop();
     setTimeout(()=>{if(!G.ok)toast(motionOk?'No tilt sensor found. Readings will assume the phone is perfectly straight.':'Motion sensor is blocked. Allow it in this site\'s settings, or readings will assume the phone is perfectly straight.')},1500);
@@ -160,14 +162,13 @@ function frame(){
   else if(video.readyState>=2){crop=computeCrop();if(crop){cx.drawImage(video,crop.x,crop.y,crop.w,crop.h,0,0,cv.width,cv.height);if(live.w)strokeLines(live.lines,cv.width/live.w,0,0,-1)}}
   pill();requestAnimationFrame(frame);
 }
-function pill(){const t=$('tilt');let txt,warn=true;
-  if(!G.ok)txt='No tilt sensor';
-  else{const p=pitchOf(G.f),r=rollOf(G.f);
-    if(Math.abs(r)>25)txt='Hold phone upright';
-    else if(Math.abs(p)>3)txt=`Tipped ${p>0?'up':'down'} ${Math.abs(p).toFixed(0)}°`;
-    else if(G.rot>12)txt='Hold steady';
-    else{txt='Level ✓';warn=false}}
-  if(t.textContent!==txt)t.textContent=txt;const c='pill '+(warn?'warn':'ok');if(t.className!==c)t.className=c}
+// The phone's own tilt is measured and taken out of every reading, so this pill stays hidden
+// unless the phone is turned or tipped so far that a reading cannot be trusted at all.
+function pill(){const t=$('tilt');let txt='';
+  if(!G.ok){if(performance.now()-startedAt>1500)txt='No tilt sensor'}
+  else if(Math.abs(rollOf(G.f))>18)txt='Turn phone upright';      // edges are only searched within 20° of straight up on screen
+  else if(Math.abs(pitchOf(G.f))>30)txt='Phone tipped too far';   // too flat to tell which way is up
+  if(t.textContent!==txt){t.textContent=txt;t.hidden=!txt}}
 
 /* ---------- find straight up-and-down edges ---------- */
 function detect(px,W,H,thr){
@@ -204,13 +205,25 @@ function detect(px,W,H,thr){
 }
 function crosses(p,q){const o=(ax,ay,bx,by,cx2,cy2)=>Math.sign((bx-ax)*(cy2-ay)-(by-ay)*(cx2-ax));
   return o(p.x1,p.y1,p.x2,p.y2,q.x1,q.y1)!==o(p.x1,p.y1,p.x2,p.y2,q.x2,q.y2)&&o(q.x1,q.y1,q.x2,q.y2,p.x1,p.y1)!==o(q.x1,q.y1,q.x2,q.y2,p.x2,p.y2)}
-function runDetect(src,x0,y0,w,h,maxSide,thr){
-  const S=Math.min(1,maxSide/Math.max(w,h)),W=Math.round(w*S),H=Math.round(h*S);sm.width=W;sm.height=H;
-  sx.drawImage(src,x0,y0,w,h,0,0,W,H);return{lines:detect(sx.getImageData(0,0,W,H).data,W,H,thr),W,H,S};
+function grab(src,x0,y0,w,h,maxSide){   // a small copy of the picture for the edge search
+  const S=Math.min(1,maxSide/Math.max(w,h)),W=Math.round(w*S),H=Math.round(h*S);if(sm.width!==W||sm.height!==H){sm.width=W;sm.height=H}
+  sx.drawImage(src,x0,y0,w,h,0,0,W,H);return{px:sx.getImageData(0,0,W,H).data,W,H,S};
 }
+// The live edge search runs on a background thread, so the camera picture never stutters and the green lines
+// update as fast as the phone can manage. If the thread cannot start, it falls back to searching here, more slowly.
+let det=null,busy=false,busyAt=0;
+try{
+  det=new Worker(URL.createObjectURL(new Blob([`const DEG=${DEG};${dSeg};${crosses};${detect};onmessage=e=>{const m=e.data;let lines=[];try{lines=detect(new Uint8ClampedArray(m.buf),m.W,m.H,m.thr)}catch(x){}postMessage({lines,W:m.W})}`],{type:'text/javascript'})));
+  det.onmessage=e=>{busy=false;if(!fz)live={lines:e.data.lines,w:e.data.W}};
+  det.onerror=()=>{det=null;busy=false};
+}catch(e){det=null}
 function detectLoop(){
-  if(!fz&&crop&&video.readyState>=2){try{const r=runDetect(video,crop.x,crop.y,crop.w,crop.h,480,60);live={lines:r.lines,w:r.W}}catch(e){}}
-  setTimeout(detectLoop,250);
+  const now=performance.now();if(busy&&now-busyAt>1500)busy=false;   // never wait forever on a lost answer
+  if(!fz&&!busy&&crop&&video.readyState>=2&&!document.hidden){try{
+    const g=grab(video,crop.x,crop.y,crop.w,crop.h,480);
+    if(det){busy=true;busyAt=now;det.postMessage({buf:g.px.buffer,W:g.W,H:g.H,thr:60},[g.px.buffer])}
+    else live={lines:detect(g.px,g.W,g.H,60),w:g.W}}catch(e){busy=false}}
+  setTimeout(detectLoop,det?60:250);
 }
 
 /* ---------- freeze + tap a line ---------- */
@@ -219,12 +232,26 @@ function freeze(){
   const w=Math.round(crop.w),h=Math.round(crop.h),c=document.createElement('canvas');c.width=w;c.height=h;
   c.getContext('2d').drawImage(video,crop.x,crop.y,crop.w,crop.h,0,0,w,h);
   const g=G.s.slice();
-  fz={img:c,w,h,sel:-1,lines:[],sensor:G.ok,roll:G.ok?rollOf(g):0,pitch:G.ok?pitchOf(g):0,focal:.75*Math.max(video.videoWidth,video.videoHeight)};
-  try{const r=runDetect(c,0,0,w,h,800,50),k=1/r.S;fz.lines=r.lines.map(l=>({...l,x1:l.x1*k,y1:l.y1*k,x2:l.x2*k,y2:l.y2*k,len:l.len*k,xc:l.xc*k}))}catch(e){}
+  fz={img:c,w,h,sel:-1,lines:[],sensor:G.ok,moving:G.ok&&G.rot>12,roll:G.ok?rollOf(g):0,pitch:G.ok?pitchOf(g):0,focal:.75*Math.max(video.videoWidth,video.videoHeight)};
+  try{const r=grab(c,0,0,w,h,800),k=1/r.S;fz.orange=orangeSide(r.px,r.W,r.H);
+    fz.lines=detect(r.px,r.W,r.H,50).map(l=>({...l,x1:l.x1*k,y1:l.y1*k,x2:l.x2*k,y2:l.y2*k,len:l.len*k,xc:l.xc*k}))}catch(e){}
   $('freeze').textContent='Live';
-  if(G.ok&&G.rot>12)toast('Phone was moving. For a good reading, tap Live and hold steady.');
-  else if(Math.abs(fz.pitch)>3)toast('Phone was tipped. Tap Live and hold it straight for a better reading.');
 }
+/* ---------- which side of the picture is the locomotive on? ---------- */
+// Counts locomotive-orange pixels in the left and right halves of the picture. Answers 'L' or 'R' only when there is
+// a fair amount of orange and it sits clearly to one side; otherwise null, and the tapped line decides instead.
+function orangeSide(px,W,H){let L=0,R=0,n=0;const mid=W/2;
+  for(let y=0;y<H;y+=2)for(let x=0;x<W;x+=2){const i=(y*W+x)*4,r=px[i],g=px[i+1],b=px[i+2];n++;
+    if(r>90&&g>r*.22&&g<r*.68&&b<g*.75&&r-b>60){if(x<mid)L++;else R++}}   // red strongest, green about a quarter to two thirds of it, little blue
+  const t=L+R;return t<n*.015||Math.abs(R-L)<t*.3?null:R>L?'R':'L'}
+// The near side is the side of the locomotive you are standing on, so it is opposite the side of the picture the train fills.
+function trainSide(){
+  if(fz.manual)return{s:fz.manual,why:'set by you'};
+  if(fz.orange)return{s:fz.orange,why:'orange seen there'};
+  const l=fz.lines[fz.sel];if(l){const d=(l.x1+l.x2)/2-fz.w/2;if(Math.abs(d)>fz.w*.06)return{s:d>0?'R':'L',why:'from the line you tapped'}}
+  return{s:lastTrain,why:'same as last time'};
+}
+$('sideBtn').onclick=()=>{if(!fz)return;fz.manual=trainSide().s==='R'?'L':'R';lastTrain=fz.manual;LS.set('train',lastTrain);showLean()};
 function unfreeze(){fz=null;$('freeze').textContent='Freeze';showLean();hint()}
 $('freeze').onclick=()=>{if(fz)unfreeze();else{freeze();showLean();hint()}};
 function dSeg(p,l){const vx=l.x2-l.x1,vy=l.y2-l.y1,u=Math.max(0,Math.min(1,((p.x-l.x1)*vx+(p.y-l.y1)*vy)/(vx*vx+vy*vy||1)));return Math.hypot(p.x-l.x1-u*vx,p.y-l.y1-u*vy)}
@@ -241,8 +268,9 @@ function hint(){$('hintTxt').textContent=!fz?'Tap a green line on the locomotive
 // A line's lean against true vertical, in degrees, + = top leans to the right of the screen.
 // = its angle in the picture + how far the phone was turned + a correction for the phone being tipped up or down
 //   (tipping makes upright lines fan out from the middle of the picture; the correction is zero at the centre).
-function leanRight(l){const corr=Math.atan((l.xc-fz.w/2)/fz.focal*Math.tan(fz.pitch/DEG))*DEG;return l.ang+corr+fz.roll+zeroOff}
-function currentLean(){if(!fz||fz.sel<0)return null;const r=leanRight(fz.lines[fz.sel]);return side==='R'?r:-r}   // + = toward your truck
+function tipCorr(l){return Math.atan((l.xc-fz.w/2)/fz.focal*Math.tan(fz.pitch/DEG))*DEG}
+function leanRight(l){return l.ang+tipCorr(l)+fz.roll+zeroOff}
+function currentLean(){if(!fz||fz.sel<0)return null;const r=leanRight(fz.lines[fz.sel]);return trainSide().s==='R'?-r:r}   // + = toward the near side (yours)
 
 /* ---------- lean -> gallons ---------- */
 function fitModel(){
@@ -252,61 +280,73 @@ function fitModel(){
   const a=sxy/sxx,b=my-a*mx;let sse=0;xs.forEach((x,i)=>sse+=(ys[i]-(a*x+b))**2);
   return{a,b,n,r2:syy?1-sse/syy:0,rmse:Math.sqrt(sse/Math.max(1,n-2))};
 }
-// a = gallons of gap (your side minus other side) per degree; your gauge is off by half the gap.
+// a = gallons of gap (near side minus far side) per degree of lean toward the near side; the near gauge is off by half the gap.
 function activeCal(){const f=fitModel();if(f)return{...f,src:`Learned from your ${f.n} readings`};
   if(shipped)return{...shipped,src:'Built-in calibration'};
   const g=parseFloat($('gpd').value);if(isFinite(g)&&g>0)return{a:2*g,b:0,src:'Your rule of thumb'};return null}
+const gal=n=>Math.round(n).toLocaleString();
 function showLean(){
-  const v=currentLean(),big=$('leanBig'),out=$('out');
-  if(v===null){big.textContent='—';out.innerHTML=fz?'':'<p class="hintx">Hold the phone straight until the pill says Level, then tap a green line.</p>';return}
-  const dir=Math.abs(v)<.05?'level':v>0?'toward you':'away from you';
+  const v=currentLean(),big=$('leanBig'),out=$('out'),sb=$('sideBtn'),po=$('planOut');
+  if(v===null){big.textContent='—';sb.hidden=true;po.innerHTML='<p class="hintx">Tap a line on the locomotive first.</p>';
+    out.innerHTML=fz?'':'<p class="hintx">Tap a green line on the locomotive, then enter what each sight glass reads. The picture freezes when you tap, and the phone\'s own tilt is taken out of the reading.</p>';return}
+  const dir=Math.abs(v)<.05?'level':v>0?'toward near side':'toward far side';
   big.innerHTML=`${Math.abs(v).toFixed(1)}° <small>${dir}</small>`;
+  const ts=trainSide();sb.hidden=false;sb.innerHTML=`Train on the <b>${ts.s==='R'?'right':'left'}</b> · tap if wrong`;sb.title=ts.why;
   let h='';
   if(!fz.sensor)h+=`<div class="caution">No tilt sensor on this device, so this assumes the phone was perfectly straight.</div>`;
+  // Cautions appear only when they change how far this particular reading can be trusted.
+  else if(fz.moving)h+=`<div class="caution">The phone was moving when you tapped. Tap Live and try again for a surer reading.</div>`;
+  else if(Math.abs(tipCorr(fz.lines[fz.sel]))>1.5)h+=`<div class="caution">The phone was tipped ${fz.pitch>0?'up':'down'} ${Math.abs(fz.pitch).toFixed(0)}°, which makes lines near the side of the picture less sure. Tap a line nearer the middle, or tip the phone less.</div>`;
   if(Math.abs(v)>5)h+=`<div class="caution">That is a big lean. Check that the line you tapped is an upright edge on the locomotive.</div>`;
-  const cal=activeCal(),plan=parseFloat($('plan').value);
-  if(!cal)h+=`<p class="hintx">No calibration yet, so no gallons. Add a rule of thumb in Settings, or log readings in Developer mode.</p>`;
-  else{const adj=Math.round((cal.a*v+cal.b)/2/10)*10,sg=adj>=0?'+':'−',n=Math.abs(adj);let t;
-    if(isFinite(plan))t=adj===0?`<strong>Fill to ${plan.toLocaleString()}</strong>Lean is too small to change your plan.`:
-      `<strong>Fill to ${(plan+adj).toLocaleString()} on your gauge</strong>Plan ${plan.toLocaleString()} ${sg} ${n} gal for lean`;
-    else t=`<strong>${sg}${n} gal on your gauge</strong>Enter your fuel plan to get a fill target.`;
-    h+=`<div class="target">${t}<br><span class="hintx">${esc(cal.src)}${cal.rmse>=20?`, typically within ${Math.round(cal.rmse/2/10)*10} gal`:''}. Verify against your procedures.</span></div>`}
+  const cal=activeCal(),plan=parseFloat($('plan').value),near=parseFloat($('mine').value);
+  if(!cal){h+=`<p class="hintx">Read both sight glasses with no fuel moving, then save. After 5 readings with different leans, the app will tell you what the far side should read from the lean alone.</p>`;
+    po.innerHTML='<p class="hintx">Needs 5 saved readings first, or a rule of thumb in Settings.</p>'}
+  else{   // adj = how many gallons high the near-side gauge reads because of the lean (negative = low)
+    const adj=Math.round((cal.a*v+cal.b)/2/10)*10,n=Math.abs(adj),hl=adj>0?'high':'low';let t;
+    const src=`<br><span class="hintx">${esc(cal.src)}${cal.rmse>=20?`, typically within ${Math.round(cal.rmse/2/10)*10} gal`:''}. Verify against your procedures.</span>`;
+    if(adj===0)t=`<strong>Both sides should read about the same</strong>Lean is too small to matter.`;
+    else if(isFinite(near))t=`<strong>Far side should read about ${gal(near-2*adj)}</strong>Near side reads about ${n} gal ${hl}, so the true level is about ${gal(near-adj)}.`;
+    else t=`<strong>Near side reads about ${n} gal ${hl}</strong>Enter the near side to see what the far side should read.`;
+    h+=`<div class="target">${t}${src}</div>`;
+    po.innerHTML=!isFinite(plan)?'<p class="hintx">Enter your fuel plan to get a fill target for the near-side gauge.</p>':
+      `<div class="target">${adj===0?`<strong>Fill to ${gal(plan)}</strong>Lean is too small to change your plan.`:
+        `<strong>Fill to ${gal(plan+adj)} on the near-side gauge</strong>Plan ${gal(plan)} ${adj>0?'+':'−'} ${n} gal for lean`}${src}</div>`}
   out.innerHTML=h;
 }
 $('plan').oninput=()=>{LS.set('plan',$('plan').value);showLean()};
+$('mine').oninput=showLean;
 $('gpd').oninput=()=>{LS.set('gpd',$('gpd').value);showLean()};
 $('zero').onclick=()=>{if(!fz||fz.sel<0){toast('First tap a line on something plumb, like a signal mast or pole');return}
   const l=fz.lines[fz.sel];zeroOff=0;zeroOff=-leanRight(l);LS.set('zero',zeroOff);zeroTxt();showLean();toast('Sensor zeroed')};
 $('zeroReset').onclick=()=>{zeroOff=0;LS.set('zero',0);zeroTxt();showLean()};
 function zeroTxt(){$('zeroTxt').textContent=zeroOff?`Sensor zero: ${zeroOff.toFixed(2)}°.`:'Sensor not zeroed yet. Do this once: tap a line on a signal mast or light pole near the middle of the screen, then press the button below.'}
-function paintSide(){for(const b of $('sideSeg').children)b.setAttribute('aria-pressed',b.dataset.v===side)}
-$('sideSeg').onclick=e=>{const v=e.target.dataset.v;if(!v)return;side=v;LS.set('side',v);paintSide();showLean()};
 
-/* ---------- developer: log readings ---------- */
-function paintDev(){$('devD').hidden=!dev;$('devBtn').textContent=dev?'Hide developer mode':'Developer mode'}
-$('devBtn').onclick=()=>{dev=!dev;LS.set('dev',dev);paintDev();if(dev)$('devD').open=true};
+/* ---------- saved readings ---------- */
+// In each saved reading: lean is + toward the near side, mine = near-side gauge, other = far-side gauge.
 function renderRows(){
   rows.sort((a,b)=>b.t-a.t);const f=fitModel();
-  $('fitTxt').textContent=f?`Learned so far: each degree of lean is about ${Math.round(f.a/2)} gal on your gauge (fit ${f.r2.toFixed(2)} out of 1, ${f.n} readings).`:`${rows.length} readings saved. Needs 5 or more, with different leans, to learn.`;
-  $('tb').innerHTML=rows.map(r=>`<tr><td>${esc(new Date(r.t).toLocaleDateString([],{month:'numeric',day:'numeric'}))}</td><td>${esc(r.unit)}</td><td>${(+r.lean).toFixed(1)}</td><td>${Math.round(r.mine)}</td><td>${Math.round(r.other)}</td><td>${Math.round(r.mine-r.other)}</td><td><button data-del="${esc(r.id)}">✕</button></td></tr>`).join('')||'<tr><td colspan="7">No readings yet.</td></tr>';
+  $('logSum').textContent=`Saved readings (${rows.length})`;
+  $('fitTxt').textContent=f?`Learned so far: each degree of lean toward the near side makes its gauge read about ${Math.round(f.a/2)} gal high (fit ${f.r2.toFixed(2)} out of 1, ${f.n} readings).`:`Needs 5 or more readings, with different leans, before it can predict the far side.`;
+  $('tb').innerHTML=rows.map(r=>`<tr><td>${esc(new Date(r.t).toLocaleDateString([],{month:'numeric',day:'numeric'}))}</td><td>${(+r.lean).toFixed(1)}</td><td>${Math.round(r.mine)}</td><td>${Math.round(r.other)}</td><td>${Math.round(r.mine-r.other)}</td><td><button data-del="${esc(r.id)}">✕</button></td></tr>`).join('')||'<tr><td colspan="6">No readings yet.</td></tr>';
   showLean();
 }
 $('save').onclick=()=>{const lean=currentLean(),mine=parseFloat($('mine').value),other=parseFloat($('other').value);
-  if(lean===null){toast('Tap a line on the locomotive first');return}if(!isFinite(mine)||!isFinite(other)){toast('Enter both gauge readings');return}
-  rows.push({id:'r'+Date.now().toString(36),t:Date.now(),lean:+lean.toFixed(2),mine,other,unit:$('unit').value.trim().slice(0,20),pitch:+fz.pitch.toFixed(1)});LS.set('rows',rows);
-  $('mine').value='';$('other').value='';$('unit').value='';unfreeze();renderRows();toast('Saved')};
+  if(lean===null){toast('Tap a line on the locomotive first');return}if(!isFinite(mine)||!isFinite(other)){toast('Enter both the near side and the far side');return}
+  lastTrain=trainSide().s;LS.set('train',lastTrain);
+  rows.push({id:'r'+Date.now().toString(36),t:Date.now(),lean:+lean.toFixed(2),mine,other,train:lastTrain,pitch:+fz.pitch.toFixed(1)});LS.set('rows',rows);
+  $('mine').value='';$('other').value='';unfreeze();renderRows();toast('Saved')};
 $('tb').onclick=e=>{const id=e.target.dataset.del;if(!id)return;if(e.target.dataset.sure!=='1'){e.target.dataset.sure='1';e.target.textContent='Delete?';return}
   rows=rows.filter(r=>r.id!==id);LS.set('rows',rows);renderRows()};
 async function copyOut(text,label){const b=$('box');try{await navigator.clipboard.writeText(text);toast(label+' copied')}catch(e){b.hidden=false;b.value=text;b.focus();b.select();toast('Select and copy the text below')}}
-$('csvBtn').onclick=()=>copyOut('date,unit,lean_deg,your_side_gal,other_side_gal,gap_gal,phone_pitch_deg\n'+rows.map(r=>[new Date(r.t).toISOString(),'"'+String(r.unit||'').replace(/"/g,'')+'"',r.lean,r.mine,r.other,r.mine-r.other,r.pitch??''].join(',')).join('\n'),'CSV');
+$('csvBtn').onclick=()=>copyOut('date,lean_deg_toward_near,near_side_gal,far_side_gal,gap_gal,phone_pitch_deg,train_side_in_picture,unit\n'+rows.map(r=>[new Date(r.t).toISOString(),r.lean,r.mine,r.other,r.mine-r.other,r.pitch??'',r.train||'','"'+String(r.unit||'').replace(/"/g,'')+'"'].join(',')).join('\n'),'CSV');
 $('calBtn').onclick=()=>{const f=fitModel();if(!f){toast('Needs 5 or more readings first');return}copyOut(JSON.stringify({a:+f.a.toFixed(2),b:+f.b.toFixed(2),n:f.n,rmse:+f.rmse.toFixed(1)}),'Calibration')};
 $('bakBtn').onclick=()=>copyOut(JSON.stringify(rows),'Backup');
 $('resBtn').onclick=()=>{const b=$('box');if(b.hidden||!b.value.trim().startsWith('[')){b.hidden=false;b.value='';b.placeholder='Paste a backup here, then press Restore backup again';b.focus();return}
   try{const d=JSON.parse(b.value);if(!Array.isArray(d))throw 0;const ids=new Set(rows.map(r=>r.id));
-    d.forEach(r=>{if(r&&r.id&&!ids.has(String(r.id))&&isFinite(r.lean)&&isFinite(r.mine)&&isFinite(r.other))rows.push({id:String(r.id),t:+r.t||Date.now(),lean:+r.lean,mine:+r.mine,other:+r.other,unit:String(r.unit||'').slice(0,20),pitch:isFinite(r.pitch)?+r.pitch:undefined})});
+    d.forEach(r=>{if(r&&r.id&&!ids.has(String(r.id))&&isFinite(r.lean)&&isFinite(r.mine)&&isFinite(r.other))rows.push({id:String(r.id),t:+r.t||Date.now(),lean:+r.lean,mine:+r.mine,other:+r.other,unit:String(r.unit||'').slice(0,20),train:r.train==='L'||r.train==='R'?r.train:undefined,pitch:isFinite(r.pitch)?+r.pitch:undefined})});
     LS.set('rows',rows);b.hidden=true;b.value='';renderRows();toast('Restored')}catch(e){toast('That backup could not be read')}};
 
-paintSide();paintDev();zeroTxt();renderRows();hint();
+zeroTxt();renderRows();hint();
 // Calibration shipped with the app: replace calibration.json with the text from "Copy calibration".
 fetch('calibration.json',{cache:'no-cache'}).then(r=>r.ok?r.json():null).then(j=>{if(j&&typeof j.a==='number'&&isFinite(j.a)){shipped={a:j.a,b:+j.b||0,n:j.n,rmse:+j.rmse||0};showLean()}}).catch(()=>{});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
