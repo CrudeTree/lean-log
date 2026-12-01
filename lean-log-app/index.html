@@ -27,6 +27,8 @@ html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 B
 .pill.ok{background:#0f3d1e;border-color:var(--ok)}
 #hint{position:fixed;left:12px;right:12px;top:calc(var(--split) - 46px);text-align:center;z-index:3;pointer-events:none}
 #hint span{display:inline-block;background:#000b;padding:6px 12px;border-radius:10px;font-weight:600}
+#acc{position:fixed;left:0;right:0;top:calc(var(--split) - 8px);height:8px;background:#000a;z-index:3;pointer-events:none}
+#accFill{height:100%;width:0;background:#d33;transition:width .12s linear,background-color .12s linear}
 #sheet{position:fixed;left:0;right:0;top:var(--split);bottom:0;background:var(--bg);border-top:4px solid var(--or);padding:12px 14px calc(env(safe-area-inset-bottom) + 16px);overflow-y:auto;z-index:4;-webkit-user-select:text;user-select:text}
 .lean{font:700 44px/1 "Barlow Condensed",sans-serif}
 .lean small{font-size:18px;color:var(--mute);font-weight:600}
@@ -67,6 +69,7 @@ td button{min-height:32px;padding:2px 8px;font-size:13px}
 <div id="top"><h1>Lean Log</h1><span class="pill warn" id="tilt" hidden></span><button id="freeze" class="pill" style="min-height:38px">Freeze</button></div>
 <div id="stage"><canvas id="view"></canvas></div>
 <div id="hint"><span id="hintTxt">Tap a green line on the locomotive</span></div>
+<div id="acc" role="progressbar" aria-label="How steady the reading is" aria-valuemin="0" aria-valuemax="100"><div id="accFill"></div></div>
 
 <div id="sheet">
   <div class="lean" id="leanBig">—</div>
@@ -161,8 +164,21 @@ function frame(){
   fitCanvas();
   if(fz){const t=xf();cx.fillStyle='#000';cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(fz.img,t.ox,t.oy,fz.w*t.k,fz.h*t.k);strokeLines(fz.lines,t.k,t.ox,t.oy,fz.sel)}
   else if(video.readyState>=2){crop=computeCrop();if(crop){cx.drawImage(video,crop.x,crop.y,crop.w,crop.h,0,0,cv.width,cv.height);if(live.w)strokeLines(live.lines,cv.width/live.w,0,0,-1)}}
-  pill();requestAnimationFrame(frame);
+  pill();accBar();requestAnimationFrame(frame);
 }
+// The bar under the picture: how good a reading would be if you tapped now. Live, it grows from red to green as
+// steady pictures build up (full after about two seconds) and drops back when the phone swings. Frozen, it holds
+// where it was; once a line is tapped it shows how sure that reading is.
+// How much the phone is moving right now: 0 = still, 1 or more = too much for a picture to count toward a reading.
+// The gyroscope catches turning and panning; the gap between the quick and slow gravity averages catches jolts and walking.
+function shakeNow(){if(!G.ok)return 0;const a=G.f,b=G.s,na=Math.hypot(a[0],a[1],a[2]),nb=Math.hypot(b[0],b[1],b[2]);
+  const ang=Math.acos(Math.min(1,(a[0]*b[0]+a[1]*b[1]+a[2]*b[2])/(na*nb||1)))*DEG;return Math.max(G.rot/8,ang/1.5)}
+function steadyNow(now){const s=shakeNow();if(s>1)return 0;let old=null;
+  for(let i=hist.length-1;i>=0;i--){const h=hist[i];if(now-h.t>2000||h.sh>1||(old===null&&now-h.t>600))break;old=h.t}
+  return old===null?0:Math.min(1,(now-old)/1800)*(1-Math.max(0,Math.min(1,(s-.4)/.6)))}   // sinks as movement builds, before it empties
+function accBar(){
+  const q=!fz?steadyNow(performance.now()):fz.sel<0?fz.q:Math.min(1,Math.max(.05,(.45-measure(fz.lines[fz.sel]).pm)/.35)),w=Math.round(q*100);
+  if(w!==accBar.w){accBar.w=w;const f=$('accFill');f.style.width=w+'%';f.style.backgroundColor=`hsl(${Math.round(120*q)},85%,46%)`;$('acc').setAttribute('aria-valuenow',w)}}
 // The phone's own tilt is measured and taken out of every reading, so this pill stays hidden
 // unless the phone is turned or tipped so far that a reading cannot be trusted at all.
 function pill(){const t=$('tilt');let txt='';
@@ -225,7 +241,7 @@ const corrAt=(xfrac,pitch,w,f)=>Math.atan((xfrac-.5)*w/f*Math.tan(pitch/DEG))*DE
 // lr = a line's lean against true vertical (+ = top leans right), using the tilt sensor as it was when that picture was taken.
 const hist=[];
 function remember(lines,W,m){const roll=m.ok?rollOf(m.g):0,pitch=m.ok?pitchOf(m.g):0;
-  hist.push({t:m.t,rot:m.rot,rz:m.rz,lines:lines.map(l=>({xm:(l.x1+l.x2)/2/W,lr:l.ang+corrAt(l.xc/W,pitch,m.w,m.f)+roll}))});if(hist.length>30)hist.shift()}
+  hist.push({t:m.t,sh:m.sh,rz:m.rz,lines:lines.map(l=>({xm:(l.x1+l.x2)/2/W,lr:l.ang+corrAt(l.xc/W,pitch,m.w,m.f)+roll}))});if(hist.length>30)hist.shift()}
 try{
   det=new Worker(URL.createObjectURL(new Blob([`const DEG=${DEG};${dSeg};${crosses};${detect};${orangeSide};onmessage=e=>{const m=e.data,px=new Uint8ClampedArray(m.buf);let lines=[],orange=null;try{orange=orangeSide(px,m.W,m.H);lines=detect(px,m.W,m.H,m.thr)}catch(x){}postMessage({lines,orange,W:m.W})}`],{type:'text/javascript'})));
   det.onmessage=e=>{busy=false;if(pend){remember(e.data.lines,e.data.W,pend);pend=null}if(!fz){live={lines:e.data.lines,w:e.data.W};seeOrange(e.data.orange)}};
@@ -234,7 +250,7 @@ try{
 function detectLoop(){
   const now=performance.now();if(busy&&now-busyAt>1500)busy=false;   // never wait forever on a lost answer
   if(!fz&&!busy&&crop&&video.readyState>=2&&!document.hidden){try{
-    const g=grab(video,crop.x,crop.y,crop.w,crop.h,480),m={t:now,g:G.f.slice(),ok:G.ok,rot:G.rot,rz:G.rz,w:crop.w,f:focalPx()};
+    const g=grab(video,crop.x,crop.y,crop.w,crop.h,480),m={t:now,g:G.f.slice(),ok:G.ok,sh:shakeNow(),rz:G.rz,w:crop.w,f:focalPx()};
     if(det){busy=true;busyAt=now;pend=m;det.postMessage({buf:g.px.buffer,W:g.W,H:g.H,thr:60},[g.px.buffer])}
     else{live={lines:detect(g.px,g.W,g.H,60),w:g.W};remember(live.lines,g.W,m);seeOrange(orangeSide(g.px,g.W,g.H))}}catch(e){busy=false}}
   setTimeout(detectLoop,det?60:250);
@@ -250,7 +266,7 @@ function freeze(){
   const w=Math.round(crop.w),h=Math.round(crop.h),c=document.createElement('canvas');c.width=w;c.height=h;
   c.getContext('2d').drawImage(video,crop.x,crop.y,crop.w,crop.h,0,0,w,h);
   const g=G.s.slice();
-  fz={img:c,w,h,t:performance.now(),sel:-1,lines:[],sensor:G.ok,moving:G.ok&&G.rot>12,roll:G.ok?rollOf(g):0,pitch:G.ok?pitchOf(g):0,rollF:G.ok?rollOf(G.f):0,rz:G.rz,focal:focalPx()};
+  fz={img:c,w,h,t:performance.now(),q:steadyNow(performance.now()),sel:-1,lines:[],sensor:G.ok,moving:shakeNow()>1,roll:G.ok?rollOf(g):0,pitch:G.ok?pitchOf(g):0,rollF:G.ok?rollOf(G.f):0,rz:G.rz,focal:focalPx()};
   try{const r=grab(c,0,0,w,h,800),k=1/r.S;fz.orange=orangeSide(r.px,r.W,r.H);
     fz.lines=detect(r.px,r.W,r.H,50).map(l=>({...l,x1:l.x1*k,y1:l.y1*k,x2:l.x2*k,y2:l.y2*k,len:l.len*k,xc:l.xc*k}))}catch(e){}
   $('freeze').textContent='Live';
@@ -296,9 +312,9 @@ function measure(l){
   if(l.m)return l.m;
   const xfr=l.xc/fz.w,corr=corrAt(xfr,fz.pitch,fz.w,fz.focal),own=l.ang+corr+fz.roll,xm=(l.x1+l.x2)/2/fz.w;
   let p=[{lr:l.ang+corr+fz.rollF,rz:fz.rz}];
-  for(let i=hist.length-1;i>=0;i--){const h=hist[i];if(h.t>fz.t)continue;if(fz.t-h.t>2000||h.rot>8)break;   // stop at the first picture taken while the phone was swinging
+  for(let i=hist.length-1;i>=0;i--){const h=hist[i];if(h.t>fz.t)continue;if(fz.t-h.t>2000||h.sh>1)break;   // stop at the first picture taken while the phone was moving
     let b=null,bd=.035;for(const q of h.lines){const d=Math.abs(q.xm-xm);if(d<bd&&Math.abs(q.lr-own)<2.5){bd=d;b=q}}if(b)p.push({lr:b.lr,rz:h.rz})}
-  let n=p.length,r=own,se=.15;
+  let n=p.length,r=own,se=fz.moving?2:.3;   // a single picture is only good to about a third of a degree, and far worse if the phone was moving
   if(n>=4){
     const s=p.map(q=>q.lr).sort((a,b)=>a-b),med=s[n>>1],dv=s.map(x=>Math.abs(x-med)).sort((a,b)=>a-b),tol=3*1.4826*dv[n>>1]+.05;
     p=p.filter(q=>Math.abs(q.lr-med)<=tol);n=p.length;   // drop the odd ones out
@@ -329,7 +345,7 @@ const gal=n=>Math.round(n).toLocaleString();
 function showLean(){
   const v=currentLean(),big=$('leanBig'),out=$('out'),sb=$('sideBtn'),po=$('planOut'),pmT=$('pmTxt');
   if(v===null){big.textContent='—';sb.hidden=true;pmT.hidden=true;po.innerHTML='<p class="hintx">Tap a line on the locomotive first.</p>';
-    out.innerHTML=fz?'':'<p class="hintx">Tap a green line on the locomotive, then enter what each sight glass reads. The picture freezes when you tap, and the phone\'s own tilt is taken out of the reading.</p>';return}
+    out.innerHTML=fz?'':'<p class="hintx">Hold the phone still until the bar under the picture turns green, then tap a green line on the locomotive and enter what each sight glass reads.</p>';return}
   const dir=Math.abs(v)<.05?'level':v>0?'toward near side':'toward far side';
   big.innerHTML=`${Math.abs(v).toFixed(1)}° <small>${dir}</small>`;
   const ts=trainSide();sb.hidden=false;sb.innerHTML=`Train on the <b>${ts.s==='R'?'right':'left'}</b> · tap if wrong`;sb.title=ts.why;
@@ -341,7 +357,7 @@ function showLean(){
   // Cautions appear only when they change how far this particular reading can be trusted.
   else if(fz.moving)h+=`<div class="caution">The phone was moving when you tapped. Tap Live and try again for a surer reading.</div>`;
   else if(m.side>.25)h+=`<div class="caution">This line is toward the side of the picture, where the reading is less sure. For a tighter one, point the phone so the line is near the middle, then tap it again.</div>`;
-  else if(m.n<4)h+=`<p class="hintx">Hold the phone still for about a second before you tap and the reading is averaged over several pictures.</p>`;
+  else if(m.n<4)h+=`<p class="hintx">This came from one picture. Tap Live, hold the phone still until the bar under the picture turns green, then tap again for an averaged reading.</p>`;
   if(Math.abs(v)>5)h+=`<div class="caution">That is a big lean. Check that the line you tapped is an upright edge on the locomotive.</div>`;
   const cal=activeCal(),plan=parseFloat($('plan').value),near=parseFloat($('mine').value);
   if(!cal){h+=`<p class="hintx">Read both sight glasses with no fuel moving, then save. After 5 readings with different leans, the app will tell you what the far side should read from the lean alone.</p>`;
