@@ -1,0 +1,5 @@
+# Zipped copy of lean-log-app (identical contents)
+lean-log-app.zip
+
+# Local-only Claude settings
+.claude/settings.local.json
