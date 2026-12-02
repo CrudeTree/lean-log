@@ -124,7 +124,7 @@ const LS={get(k,d){try{const v=localStorage.getItem('llv_'+k);return v==null?d:J
 const toast=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',2600)};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DEG=180/Math.PI;
-const VER=12;   // shown on the start screen and in Settings; raise it with every published change
+const VER=13;   // shown on the start screen and in Settings; raise it with every published change
 $('ver').textContent='Version '+VER;
 
 // lastTrain: which side of the picture the locomotive was on last time ('L' or 'R'); only used when the picture gives no clue.
@@ -206,7 +206,8 @@ function pill(){const t=$('tilt');let txt='';
   if(t.textContent!==txt){t.textContent=txt;t.hidden=!txt}}
 
 /* ---------- find straight up-and-down edges ---------- */
-function detect(px,W,H,thr){
+// thr = how sharp an edge must be, minLen = how long (as a fraction of the picture's height), cap = the most lines to return (longest first)
+function detect(px,W,H,thr,minLen=.12,cap=14){
   const gr=new Float32Array(W*H);for(let i=0;i<W*H;i++)gr[i]=.299*px[i*4]+.587*px[i*4+1]+.114*px[i*4+2];
   const E=new Uint8Array(W*H),ed=[],GX=new Float32Array(W*H);
   const sob=i=>Math.abs(gr[i-W+1]+2*gr[i+1]+gr[i+W+1]-gr[i-W-1]-2*gr[i-1]-gr[i+W-1]);   // left-to-right edge strength at one pixel
@@ -218,7 +219,7 @@ function detect(px,W,H,thr){
   const TH=[];for(let a=-20;a<=20.001;a+=.25)TH.push(a);const tn=TH.map(a=>Math.tan(a/DEG));
   const M=Math.ceil(H*Math.tan(20/DEG)/2)+2,NX=W+2*M,acc=new Uint16Array(TH.length*NX);
   for(let k=0;k<ed.length;k+=2){const x=ed[k],h=H/2-ed[k+1];for(let t=0;t<TH.length;t++)acc[t*NX+Math.round(x-h*tn[t])+M]++}
-  const cand=[],minV=H*.1,sep=Math.max(6,W/70),gap=Math.max(6,H/70);
+  const cand=[],minV=H*minLen*.85,sep=Math.max(6,W/70),gap=Math.max(6,H/70);
   for(let t=0;t<TH.length;t++)for(let j=0;j<NX;j++){const v=acc[t*NX+j];if(v>=minV)cand.push([v,t,j])}
   cand.sort((a,b)=>b[0]-a[0]);const pk=[];
   for(const p of cand){if(pk.length>=40)break;if(pk.some(q=>Math.abs(q[2]-p[2])<sep&&Math.abs(q[1]-p[1])<12))continue;pk.push(p)}
@@ -228,18 +229,23 @@ function detect(px,W,H,thr){
       for(const dd of[0,-1,1,-2,2])if(E[y*W+x+dd]){hit=x+dd;break}
       if(hit>=0){if(y-last>gap){if(cur.length>best.length)best=cur;cur=[]}
         // place the edge to a fraction of a pixel: the peak of a curve through the edge strength here and on either side
-        const i=y*W+hit,c=sob(i),p=sob(i-1),q=sob(i+1),dn=p-2*c+q;if(dn<0)hit+=Math.max(-.5,Math.min(.5,.5*(p-q)/dn));
+        //   (on the logarithms of the strengths, because a blurred edge's strength falls away like a bell curve; fitting the
+        //   raw strengths pulls the answer toward the pixel's centre, which makes a short edge read less lean than it has)
+        const i=y*W+hit,c=Math.log(sob(i)+1),p=Math.log(sob(i-1)+1),q=Math.log(sob(i+1)+1),dn=p-2*c+q;if(dn<0)hit+=Math.max(-.5,Math.min(.5,.5*(p-q)/dn));
         cur.push([hit,y]);last=y}}
-    if(cur.length>best.length)best=cur;if(best.length<H*.12)continue;
-    let n=best.length,sy=0,sxx=0,syy=0,sxy=0;for(const[x,y]of best){sy+=y;sxx+=x;syy+=y*y;sxy+=x*y}
-    const b=(n*sxy-sxx*sy)/(n*syy-sy*sy),a=(sxx-b*sy)/n,y0=best[0][1],y1=best[n-1][1];
-    let ss=0;for(const[x,y]of best)ss+=(x-a-b*y)**2;
-    if(Math.sqrt(ss/n)>.8||n/(y1-y0+1)<.7)continue;   // not one clean straight edge
+    if(cur.length>best.length)best=cur;if(best.length<H*minLen)continue;
+    // The straight-line fit leaves out a tenth of the edge at each end: where an edge stops, the corner bends the
+    // measured positions a little, which on a short edge is enough to make it read less lean than it has.
+    const tr=Math.max(2,Math.floor(best.length*.1)),mid=best.slice(tr,best.length-tr),y0=best[0][1],y1=best[best.length-1][1];
+    let n=mid.length,sy=0,sxx=0,syy=0,sxy=0;for(const[x,y]of mid){sy+=y;sxx+=x;syy+=y*y;sxy+=x*y}
+    const b=(n*sxy-sxx*sy)/(n*syy-sy*sy),a=(sxx-b*sy)/n;
+    let ss=0;for(const[x,y]of mid)ss+=(x-a-b*y)**2;
+    if(Math.sqrt(ss/n)>.8||best.length/(y1-y0+1)<.7)continue;   // not one clean straight edge
     out.push({x1:a+b*y0,y1:y0,x2:a+b*y1,y2:y1,len:y1-y0,ang:Math.atan(-b)*DEG,xc:a+b*H/2});   // ang: + = top leans right
   }
   out.sort((p,q)=>q.len-p.len);const res=[];
   const tol=Math.max(3,W/120);
-  for(const l of out){if(res.some(q=>(Math.abs((q.x1+q.x2)-(l.x1+l.x2))/2<sep&&Math.abs(q.ang-l.ang)<1.5)||(dSeg({x:l.x1,y:l.y1},q)<tol&&dSeg({x:l.x2,y:l.y2},q)<tol)||crosses(l,q)))continue;res.push(l);if(res.length>=14)break}
+  for(const l of out){if(res.some(q=>(Math.abs((q.x1+q.x2)-(l.x1+l.x2))/2<sep&&Math.abs(q.ang-l.ang)<1.5)||(dSeg({x:l.x1,y:l.y1},q)<tol&&dSeg({x:l.x2,y:l.y2},q)<tol)||crosses(l,q)))continue;res.push(l);if(res.length>=cap)break}
   return res;
 }
 function crosses(p,q){const o=(ax,ay,bx,by,cx2,cy2)=>Math.sign((bx-ax)*(cy2-ay)-(by-ay)*(cx2-ax));
@@ -259,18 +265,30 @@ const corrAt=(xfrac,pitch,w,f)=>Math.atan((xfrac-.5)*w/f*Math.tan(pitch/DEG))*DE
 // lr = a line's lean against true vertical (+ = top leans right), using the tilt sensor as it was when that picture was taken.
 const hist=[];
 function remember(lines,W,m){const roll=m.ok?rollOf(m.g):0,pitch=m.ok?pitchOf(m.g)+pz:0;
-  hist.push({t:m.t,sh:m.sh,rz:m.rz,lines:lines.map(l=>({xm:(l.x1+l.x2)/2/W,lr:l.ang+corrAt(l.xc/W,pitch,m.w,m.f)+roll}))});if(hist.length>30)hist.shift()}
+  // each line also keeps where it was, as fractions of the picture's width, so it can be redrawn a moment later
+  hist.push({t:m.t,sh:m.sh,rz:m.rz,lines:lines.map(l=>({xm:(l.x1+l.x2)/2/W,lr:l.ang+corrAt(l.xc/W,pitch,m.w,m.f)+roll,x1:l.x1/W,y1:l.y1/W,x2:l.x2/W,y2:l.y2/W,len:l.len/W,xc:l.xc/W,ang:l.ang}))});if(hist.length>30)hist.shift()}
+// A faint or distant edge is right at the limit of what the search accepts, so it is found in one picture and missed
+// in the next. While the phone is steady, lines found in the last half second are carried forward, so the edge stays
+// on screen instead of blinking, and is still there to tap when the picture freezes.
+//   now = the time to count back from, have = the lines already present (their xm), from = the newest picture to look in
+function carried(now,have,from){const out=[];
+  for(let i=from,k=0;i>=0&&k<4;i--,k++){const h=hist[i];if(now-h.t>550||h.sh>.6)break;
+    for(const q of h.lines)if(!have.some(x=>Math.abs(x-q.xm)<.012)){have.push(q.xm);out.push(q)}}
+  return out}
+function showLive(lines,W){   // the newest picture's lines plus the carried ones, in that picture's pixels
+  const have=lines.map(l=>(l.x1+l.x2)/2/W),extra=shakeNow()<.6?carried(performance.now(),have,hist.length-2):[];
+  live={lines:lines.concat(extra.map(q=>({x1:q.x1*W,y1:q.y1*W,x2:q.x2*W,y2:q.y2*W}))),w:W}}
 try{
-  det=new Worker(URL.createObjectURL(new Blob([`const DEG=${DEG};${dSeg};${crosses};${detect};${orangeSide};onmessage=e=>{const m=e.data,px=new Uint8ClampedArray(m.buf);let lines=[],orange=null;try{orange=orangeSide(px,m.W,m.H);lines=detect(px,m.W,m.H,m.thr)}catch(x){}postMessage({lines,orange,W:m.W})}`],{type:'text/javascript'})));
-  det.onmessage=e=>{busy=false;if(pend){remember(e.data.lines,e.data.W,pend);pend=null}if(!fz){live={lines:e.data.lines,w:e.data.W};seeOrange(e.data.orange)}};
+  det=new Worker(URL.createObjectURL(new Blob([`const DEG=${DEG};${dSeg};${crosses};${detect};${orangeSide};onmessage=e=>{const m=e.data,px=new Uint8ClampedArray(m.buf);let lines=[],orange=null;try{orange=orangeSide(px,m.W,m.H);lines=detect(px,m.W,m.H,m.thr,m.minLen,m.cap)}catch(x){}postMessage({lines,orange,W:m.W})}`],{type:'text/javascript'})));
+  det.onmessage=e=>{busy=false;if(pend){remember(e.data.lines,e.data.W,pend);pend=null}if(!fz){showLive(e.data.lines,e.data.W);seeOrange(e.data.orange)}};
   det.onerror=()=>{det=null;busy=false};
 }catch(e){det=null}
 function detectLoop(){
   const now=performance.now();if(busy&&now-busyAt>1500)busy=false;   // never wait forever on a lost answer
   if(!fz&&!busy&&crop&&video.readyState>=2&&!document.hidden){try{
     const g=grab(video,crop.x,crop.y,crop.w,crop.h,480),m={t:now,g:G.f.slice(),ok:G.ok,sh:shakeNow(),rz:G.rz,w:crop.w,f:focalPx()};
-    if(det){busy=true;busyAt=now;pend=m;det.postMessage({buf:g.px.buffer,W:g.W,H:g.H,thr:60},[g.px.buffer])}
-    else{live={lines:detect(g.px,g.W,g.H,60),w:g.W};remember(live.lines,g.W,m);seeOrange(orangeSide(g.px,g.W,g.H))}}catch(e){busy=false}}
+    if(det){busy=true;busyAt=now;pend=m;det.postMessage({buf:g.px.buffer,W:g.W,H:g.H,thr:60,minLen:.09,cap:18},[g.px.buffer])}
+    else{const ls=detect(g.px,g.W,g.H,60,.09,18);remember(ls,g.W,m);showLive(ls,g.W);seeOrange(orangeSide(g.px,g.W,g.H))}}catch(e){busy=false}}
   setTimeout(detectLoop,det?60:250);
 }
 // While live, say which side the train is on as soon as its orange is seen. The answer has to hold for three
@@ -287,7 +305,10 @@ function freeze(){
   fz={img:c,w,h,t:performance.now(),q:steadyNow(performance.now()),sel:-1,lines:[],sensor:G.ok,moving:shakeNow()>1,tipped:G.ok&&(Math.abs(rollOf(g))>18||Math.abs(pitchOf(g))>30),roll:G.ok?rollOf(g):0,pitchRaw:G.ok?pitchOf(g):0,pitch:G.ok?pitchOf(g)+pz:0,rollF:G.ok?rollOf(G.f):0,rz:G.rz,focal:focalPx()};
   try{const r=grab(c,0,0,w,h,800),k=1/r.S;fz.orange=orangeSide(r.px,r.W,r.H);
     fz.vp=trainVP(r.px,r.W,r.H,fz.roll,fz.pitch,fz.focal*r.S);if(fz.vp)fz.vp.s*=k;   // now in pixels of the frozen picture
-    fz.lines=detect(r.px,r.W,r.H,50).map(l=>({...l,x1:l.x1*k,y1:l.y1*k,x2:l.x2*k,y2:l.y2*k,len:l.len*k,xc:l.xc*k}))}catch(e){}
+    fz.lines=detect(r.px,r.W,r.H,50,.09,20).map(l=>({...l,x1:l.x1*k,y1:l.y1*k,x2:l.x2*k,y2:l.y2*k,len:l.len*k,xc:l.xc*k}))}catch(e){}
+  // lines that were on screen a moment ago but were not found in this exact picture stay available to tap ("old":
+  // their angle comes from that earlier picture, so only the earlier pictures are used to measure them)
+  if(shakeNow()<.6){const have=fz.lines.map(l=>(l.x1+l.x2)/2/w);for(const q of carried(fz.t,have,hist.length-1))fz.lines.push({x1:q.x1*w,y1:q.y1*w,x2:q.x2*w,y2:q.y2*w,len:q.len*w,xc:q.xc*w,ang:q.ang,old:true})}
   $('freeze').textContent='Live';
 }
 /* ---------- which side of the picture is the locomotive on? ---------- */
@@ -341,14 +362,28 @@ $('sideBtn').onclick=()=>{if(!fz)return;fz.manual=trainSide().s==='R'?'L':'R';la
 function unfreeze(){fz=null;$('freeze').textContent='Freeze';showLean();hint()}
 $('freeze').onclick=()=>{if(fz)unfreeze();else{freeze();showLean();hint()}};
 function dSeg(p,l){const vx=l.x2-l.x1,vy=l.y2-l.y1,u=Math.max(0,Math.min(1,((p.x-l.x1)*vx+(p.y-l.y1)*vy)/(vx*vx+vy*vy||1)));return Math.hypot(p.x-l.x1-u*vx,p.y-l.y1-u*vy)}
+// Look hard for an upright edge right where the finger landed: a narrow strip of the full-size frozen picture around
+// the tap, searched with a much lower bar for contrast and length than the whole-picture search uses. This is how an
+// edge that was never drawn in green (too faint, too short, too far away) can still be picked.
+function findAt(p){
+  const sw=Math.round(fz.w*.16),sh=Math.round(fz.h*.5),x0=Math.max(0,Math.min(fz.w-sw,Math.round(p.x-sw/2))),y0=Math.max(0,Math.min(fz.h-sh,Math.round(p.y-sh/2)));
+  let ls;try{const g=grab(fz.img,x0,y0,sw,sh,700),k=1/g.S;ls=detect(g.px,g.W,g.H,28,.12,30).map(l=>({x1:x0+l.x1*k,y1:y0+l.y1*k,x2:x0+l.x2*k,y2:y0+l.y2*k,len:l.len*k,ang:l.ang}))}catch(e){return null}
+  let b=null,bd=fz.w*.05;for(const l of ls){const q=dSeg(p,l);if(q<bd){bd=q;b=l}}
+  if(!b)return null;
+  b.xc=b.x1+(b.x2-b.x1)*(fz.h/2-b.y1)/((b.y2-b.y1)||1);b.found=true;return b}   // xc = where the line would cross the picture's mid-height
 cv.addEventListener('pointerdown',e=>{
-  if(!fz){freeze();if(!fz)return}
+  const was=!!fz;if(!fz){freeze();if(!fz)return}
   const r=cv.getBoundingClientRect(),d=cv.width/r.width,t=xf(),p={x:((e.clientX-r.left)*d-t.ox)/t.k,y:((e.clientY-r.top)*d-t.oy)/t.k};
   let bi=-1,bd=40*d/t.k;fz.lines.forEach((l,i)=>{const q=dSeg(p,l);if(q<bd){bd=q;bi=i}});
+  if(bi<0||bd>14*d/t.k){   // the tap was not right on a green line, so see whether there is an edge exactly there
+    const f=findAt(p);
+    if(f&&(bi<0||dSeg(p,f)<bd*.6)){const same=fz.lines.findIndex(l=>Math.abs((l.x1+l.x2)-(f.x1+f.x2))/2<fz.w*.01&&Math.abs(l.ang-f.ang)<1);
+      if(same>=0)bi=same;else{fz.lines.push(f);bi=fz.lines.length-1}}
+    else if(bi<0&&was)toast('No straight edge found there. Tap right on the edge, or tap Live and try again')}
   if(bi>=0)fz.sel=bi;
   showLean();hint();
 });
-function hint(){$('hintTxt').textContent=!fz?(oShown?`Train on the ${oShown==='R'?'right':'left'} · tap a green line`:'Tap a green line on the locomotive'):!fz.lines.length?'No straight edges found. Tap Live and try again.':fz.sel>=0?'Tap another line, or Live to go again':'Frozen. Tap a green line on the locomotive.'}
+function hint(){$('hintTxt').textContent=!fz?(oShown?`Train on the ${oShown==='R'?'right':'left'} · tap a green line`:'Tap a green line on the locomotive'):fz.sel>=0?'Tap another line, or Live to go again':!fz.lines.length?'No green lines here. Tap right on an edge, or Live to try again':'Frozen. Tap a green line, or right on the edge you want'}
 
 /* ---------- lean ---------- */
 // A line's lean against true vertical, in degrees, + = top leans to the right of the screen.
@@ -363,7 +398,7 @@ function hint(){$('hintTxt').textContent=!fz?(oShown?`Train on the ${oShown==='R
 function measure(l){
   if(l.m)return l.m;
   const xfr=l.xc/fz.w,corr=corrAt(xfr,fz.pitch,fz.w,fz.focal),own=l.ang+corr+fz.roll,xm=(l.x1+l.x2)/2/fz.w;
-  let p=[{lr:l.ang+corr+fz.rollF,rz:fz.rz}];
+  let p=l.old?[]:[{lr:l.ang+corr+fz.rollF,rz:fz.rz}];
   for(let i=hist.length-1;i>=0;i--){const h=hist[i];if(h.t>fz.t)continue;if(fz.t-h.t>2000||h.sh>1)break;   // stop at the first picture taken while the phone was moving
     let b=null,bd=.035;for(const q of h.lines){const d=Math.abs(q.xm-xm);if(d<bd&&Math.abs(q.lr-own)<2.5){bd=d;b=q}}if(b)p.push({lr:b.lr,rz:h.rz})}
   let n=p.length,r=own,se=fz.moving?2:.3;   // a single picture is only good to about a third of a degree, and far worse if the phone was moving
@@ -404,7 +439,7 @@ function showLean(){
   const ts=trainSide();sb.hidden=false;sb.innerHTML=ts.sure?`Train on the <b>${ts.s==='R'?'right':'left'}</b> · tap if wrong`:`Is the train on the <b>${ts.s==='R'?'right':'left'}</b>? Tap if not`;sb.title=ts.why;sb.classList.toggle('unsure',!ts.sure);
   const m=measure(fz.lines[fz.sel]),pm=Math.max(.1,Math.round(m.pm*10)/10).toFixed(1);
   pmT.hidden=false;pmT.textContent=m.n>=4?`Give or take ${pm}° · average of ${m.n} pictures`:`Give or take ${pm}° · from one picture`;
-  pmT.title=`average ${(m.r+zeroOff).toFixed(2)}°, this picture alone ${(m.own+zeroOff).toFixed(2)}° (top leaning right)`;
+  const sl=fz.lines[fz.sel];pmT.title=`average ${(m.r+zeroOff).toFixed(2)}°, this picture alone ${(m.own+zeroOff).toFixed(2)}° (top leaning right); line ${sl.found?'found by tapping on it':sl.old?'carried from a moment earlier':'seen in this picture'}`;
   let h='';
   if(!fz.sensor)h+=`<div class="caution">No tilt sensor on this device, so this assumes the phone was perfectly straight.</div>`;
   // Cautions appear only when they change how far this particular reading can be trusted.
