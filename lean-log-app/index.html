@@ -108,7 +108,7 @@ td button{min-height:32px;padding:2px 8px;font-size:13px}
     <div class="tools"><button id="lensBtn">Everything here is upright: measure the lens</button></div>
     <div class="tools"><button id="lensReset">Clear lens measurement</button></div>
     <p class="hintx" id="zeroTxt"></p>
-    <div class="tools"><button id="zero">Selected line is plumb: zero the sensor</button></div>
+    <div class="tools"><button id="zero">Selected line is plumb: add it to the zero</button></div>
     <div class="tools"><button id="turnBtn">Zero by turning around: step 1</button></div>
     <div class="tools"><button id="zeroReset">Clear sensor zero</button></div>
     <p class="hintx">To install: open your browser menu and choose "Add to Home screen".</p>
@@ -124,7 +124,7 @@ const LS={get(k,d){try{const v=localStorage.getItem('llv_'+k);return v==null?d:J
 const toast=t=>{const m=$('msg');m.textContent=t;m.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>m.style.display='none',2600)};
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const DEG=180/Math.PI;
-const VER=11;   // shown on the start screen and in Settings; raise it with every published change
+const VER=12;   // shown on the start screen and in Settings; raise it with every published change
 $('ver').textContent='Version '+VER;
 
 // lastTrain: which side of the picture the locomotive was on last time ('L' or 'R'); only used when the picture gives no clue.
@@ -436,9 +436,17 @@ $('plan').oninput=()=>{LS.set('plan',$('plan').value);showLean()};
 $('mine').oninput=showLean;$('other').oninput=showLean;
 $('out').onclick=e=>{if(e.target.id==='swapBtn')$('sideBtn').click()};
 $('gpd').oninput=()=>{LS.set('gpd',$('gpd').value);showLean()};
-$('zero').onclick=()=>{if(!fz||fz.sel<0){toast('First tap a line on something plumb, like a signal mast or pole');return}
-  const l=fz.lines[fz.sel];zeroOff=0;zeroOff=-leanRight(l);LS.set('zero',zeroOff);zeroTxt();showLean();toast('Sensor zeroed')};
-$('zeroReset').onclick=()=>{zeroOff=0;LS.set('zero',0);turnA=null;$('turnBtn').textContent='Zero by turning around: step 1';zeroTxt();showLean()};
+// The sensor zero is an average. Each zero picture (or turn-around pair) gives one estimate of how far off the sensor
+// reads; a single picture is only good to about a tenth of a degree, and that error would otherwise sit in every
+// later reading. zeroS holds up to six estimates (top-leaning-right, in degrees) and the zero is minus their average.
+let zeroS=LS.get('zeroS',null),zeroT=0;if(!Array.isArray(zeroS))zeroS=zeroOff?[-zeroOff]:[];   // a zero saved by an older version counts as one picture
+function addZero(b){
+  if(zeroS.length>=2){const off=Math.abs(b-median(zeroS));if(off>.5){toast(`That is ${off.toFixed(1)}° away from your other zero pictures, so it was not added. Clear the sensor zero if you want to start again`);return false}}
+  zeroS.push(b);if(zeroS.length>6)zeroS.shift();zeroOff=-zeroS.reduce((a,c)=>a+c,0)/zeroS.length;LS.set('zeroS',zeroS);LS.set('zero',zeroOff);zeroTxt();showLean();return true}
+$('zero').onclick=()=>{if(!fz||fz.sel<0){toast('First tap a line on something plumb, like a building corner or signal mast');return}
+  if(fz.t===zeroT){toast('This picture is already in the zero. Tap Live and take another one to add to it');return}
+  if(addZero(measure(fz.lines[fz.sel]).r)){zeroT=fz.t;toast(zeroS.length>1?`Zero now averaged over ${zeroS.length} pictures`:'Sensor zeroed. Take 2 or 3 more pictures of it and press again to steady the zero')}};
+$('zeroReset').onclick=()=>{zeroOff=0;zeroS=[];zeroT=0;LS.set('zero',0);LS.set('zeroS',[]);turnA=null;$('turnBtn').textContent='Zero by turning around: step 1';zeroTxt();showLean()};
 // Zero by turning around. Seen from the two ends, a locomotive's lean looks opposite in the picture (top to the left
 // one way, top to the right the other), but the tilt sensor's own error stays the same. So half the sum of the two
 // readings is the sensor's error and half the difference is the true lean. No plumb line is needed.
@@ -448,8 +456,8 @@ $('turnBtn').onclick=()=>{
   const raw=measure(fz.lines[fz.sel]).r;   // top leaning right, before any zero
   if(!turnA){turnA={lr:raw,t:fz.t};$('turnBtn').textContent='Zero by turning around: step 2';toast('Step 1 saved. Now face the other way along the same locomotive, tap a line on it, and press step 2');return}
   if(turnA.t===fz.t){toast('That is the same picture. Tap Live, face the other way along the locomotive, and tap a line first');return}
-  const lean=Math.abs(raw-turnA.lr)/2;zeroOff=-(raw+turnA.lr)/2;LS.set('zero',zeroOff);turnA=null;$('turnBtn').textContent='Zero by turning around: step 1';
-  zeroTxt();showLean();toast(`Sensor zeroed (it was ${Math.abs(zeroOff).toFixed(1)}° out). This locomotive leans ${lean.toFixed(1)}°`)};
+  const lean=Math.abs(raw-turnA.lr)/2,b=(raw+turnA.lr)/2;turnA=null;$('turnBtn').textContent='Zero by turning around: step 1';
+  if(addZero(b))toast(`${zeroS.length>1?`Zero now averaged over ${zeroS.length} measurements`:'Sensor zeroed'}. This pair put the sensor ${Math.abs(b).toFixed(1)}° out and the locomotive's lean at ${lean.toFixed(1)}°`)};
 /* ---------- measure the lens from a picture of upright edges ---------- */
 // Tipping the phone makes upright edges fan out, and how fast they fan across the picture depends only on how far
 // the phone is tipped and on the lens. The tilt sensor gives the tip, so the fan gives the lens. One picture measures
@@ -485,7 +493,8 @@ $('lensReset').onclick=()=>{lensS=[];lensK=0;pz=0;pzOk=false;lensErr=null;lensOn
 function lensTxt(){const nb=lensS.filter(q=>q.T>.1).length,nf=lensS.filter(q=>q.T<-.1).length;
   $('lensTxt').textContent=lensK?`Lens ${lensK.toFixed(2)}, combined from ${lensS.length} picture${lensS.length>1?'s':''} (${nb} tipped back, ${nf} tipped forward)${lensOne?`. The last picture alone gave ${lensOne.toFixed(2)}`:''}${lensErr!=null?`. They agree within ${Math.max(1,Math.round(lensErr*100))}%`:''}. A typical phone is 0.75. ${nb>1&&nf>1?'That is enough pictures.':'Best with two tipped back and two tipped forward.'}`:
   'Lens not measured yet, so a typical phone lens is assumed. To measure it, do this once: face a wall or building with upright edges spread across the picture (door frames, corners, window edges), tip the phone back 10 to 20 degrees so the edges fan out, tap the picture to freeze it, then press the button below.'}
-function zeroTxt(){$('zeroTxt').textContent=(zeroOff?`Sensor zero: ${zeroOff.toFixed(2)}°. `:'Sensor not zeroed yet. ')+'To zero it, use either button. With something truly plumb in view: tap a line on it, then press the first button. With only a locomotive: tap a line on it and press "Zero by turning around", then face the other way along the same locomotive, tap a line on it and press again.'}
+function zeroTxt(){const n=zeroS.length,sp=n>1?(Math.max(...zeroS)-Math.min(...zeroS))/2:0;
+  $('zeroTxt').textContent=(n?`Sensor zero: ${zeroOff.toFixed(2)}°, averaged over ${n} picture${n>1?'s':''}${n>1?`, which agree within ${Math.max(.1,sp).toFixed(1)}°`:''}. ${n<3?'Add 2 or 3 more to steady it. ':''}`:'Sensor not zeroed yet. ')+'Use either button, and repeat with fresh pictures to average. With something truly plumb in view: tap a line on it, then press the first button. With only a locomotive: tap a line on it and press "Zero by turning around", then face the other way along the same locomotive, tap a line on it and press again.'}
 
 /* ---------- saved readings ---------- */
 // In each saved reading: lean is + toward the near side, mine = near-side gauge, other = far-side gauge.
